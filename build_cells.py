@@ -133,12 +133,55 @@ def main(pbf_path, out_dir, source_label):
                                "bytes_raw": len(raw)})
     with open(os.path.join(out_dir, "index.json"), "w") as f:
         json.dump(index, f)
+    write_coverage(out_dir, index)
     total = sum(os.path.getsize(os.path.join(out_dir, fn))
                 for fn in os.listdir(out_dir))
     print(f"cells: {len(cells)}; total compressed: {total/1e6:.1f} MB "
           f"({time.time()-t0:.0f}s)")
 
 
+def write_coverage(out_dir, index):
+    """coverage.json: what the app reads before asking for any cell (build 52).
+
+    The covered regions and the name of every cell that exists. A study whose
+    download area is not wholly inside a region skips GitHub and goes to
+    Overpass; inside, only listed cells are fetched (the rest are empty
+    ground). Small (~15 KB) on purpose: the app keeps it for a week.
+    """
+    cov = {
+        "version": 1,
+        "generated": index["generated"],
+        "source": index["source"],
+        "step_deg": STEP,
+        "regions": index["regions"],
+        "cells": sorted(c["name"] for c in index["cells"]),
+    }
+    with open(os.path.join(out_dir, "coverage.json"), "w") as f:
+        json.dump(cov, f, separators=(",", ":"))
+    return cov
+
+
+def load_regions(path):
+    """Replace REGIONS from a JSON file: [[name, s, w, n, e], ...].
+
+    Bounds must sit on the 0.05-degree grid, so the app can tell exactly which
+    cells a region covers in full.
+    """
+    with open(path) as f:
+        regs = [tuple(r) for r in json.load(f)]
+    for name, *b in regs:
+        for v in b:
+            if abs(v / STEP - round(v / STEP)) > 1e-9:
+                sys.exit(f"region {name}: bound {v} is not on the {STEP}-degree grid")
+    return regs
+
+
 if __name__ == "__main__":
+    if len(sys.argv) < 3:
+        sys.exit("usage: build_cells.py IN.osm.pbf OUT_DIR [SOURCE_LABEL] [REGIONS.json]\n"
+                 "  any Geofabrik extract works; REGIONS.json adds new metros "
+                 "without editing this file")
+    if len(sys.argv) > 4:
+        REGIONS = load_regions(sys.argv[4])
     main(sys.argv[1], sys.argv[2],
          sys.argv[3] if len(sys.argv) > 3 else "geofabrik-philippines")
